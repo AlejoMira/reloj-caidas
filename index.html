@@ -54,6 +54,23 @@
   .aviso { background: color-mix(in srgb, var(--warn) 15%, var(--card)); border: 1px solid var(--warn);
            border-radius: 12px; padding: 12px 14px; font-size: .92rem; }
   .nota { color: var(--muted); font-size: .85rem; margin: 0; }
+  :root { --x: #d1495b; --y: #2e9e5b; --z: #3a6fd8; --g: #8a5cc7; --grid: #dfe6ec; }
+  @media (prefers-color-scheme: dark) { :root { --x: #ff7a85; --y: #5fd08f; --z: #7aa6ff; --g: #b994f0; --grid: #22323f; } }
+  .graf { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px;
+          display: flex; flex-direction: column; gap: 8px; }
+  .graf h3 { margin: 0; }
+  .graf-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  button.mini { width: auto; padding: 6px 12px; font-size: .85rem; background: transparent;
+                color: var(--accent); border: 1px solid var(--line); border-radius: 8px; }
+  .lecturas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .lecturas div { display: flex; flex-direction: column; min-width: 0; }
+  .lecturas span { font-size: .72rem; color: var(--muted); }
+  .lecturas b { font-size: 1rem; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  canvas { width: 100%; display: block; }
+  .leyenda { margin: 0 0 6px; font-size: .78rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+  .leyenda i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: -6px; vertical-align: middle; }
+  .l-a { background: var(--accent); } .l-lim { background: var(--warn); } .l-cero { background: var(--alarm); height: 8px !important; opacity: .35; }
+  .l-x { background: var(--x); } .l-y { background: var(--y); } .l-z { background: var(--z); } .l-g { background: var(--g); }
 </style>
 </head>
 <body>
@@ -85,6 +102,26 @@
     <button id="btnDesconectar" class="sec" type="button" disabled>Desconectar</button>
   </div>
 
+  <section class="graf" id="graf" aria-label="Datos del acelerómetro en vivo">
+    <div class="graf-cab">
+      <h3>Sensor en vivo · últimos 10 s</h3>
+      <button id="btnPausa" class="mini" type="button">Pausar</button>
+    </div>
+    <div class="lecturas">
+      <div><span>|a| ahora</span><b id="vA">–</b></div>
+      <div><span>Pico 10 s</span><b id="vPico">–</b></div>
+      <div><span>Giro</span><b id="vGiro">–</b></div>
+      <div><span>Reloj</span><b id="vEstado">–</b></div>
+    </div>
+    <canvas id="cA" data-h="180" style="height:180px" aria-label="Magnitud de la aceleración en g"></canvas>
+    <p class="leyenda"><i class="l-a"></i>|a| (g) <i class="l-lim"></i>umbrales: caída libre 0,55 g · impacto 2,5 g <i class="l-cero"></i>sensor sin datos</p>
+    <canvas id="cXYZ" data-h="140" style="height:140px" aria-label="Ejes X, Y y Z en g"></canvas>
+    <p class="leyenda"><i class="l-x"></i>X <i class="l-y"></i>Y <i class="l-z"></i>Z (g)</p>
+    <canvas id="cG" data-h="110" style="height:110px" aria-label="Velocidad de giro en grados por segundo"></canvas>
+    <p class="leyenda"><i class="l-g"></i>giro (°/s) · umbral de impacto 120 °/s</p>
+    <p class="nota" id="sinDatos" hidden>El reloj no envía datos del sensor. Carga la versión nueva del programa en la placa.</p>
+  </section>
+
   <p class="nota">Deja esta página abierta y la pantalla encendida mientras vigilas. Si se pierde la
   conexión, la página reintenta sola cada 5 segundos.</p>
 
@@ -95,6 +132,7 @@
 <script>
 const SERVICIO = 'ca1da100-cbab-44c7-9154-0417c31192af';
 const EVENTO   = 'ca1da101-cbab-44c7-9154-0417c31192af';
+const DATOS    = 'ca1da102-cbab-44c7-9154-0417c31192af';
 const $ = id => document.getElementById(id);
 
 let dispositivo = null, caracteristica = null, manual = false, reintento = null;
@@ -178,6 +216,89 @@ function mostrarAlerta(caida) {
 }
 $('btnAtendido').onclick = () => { pararSirena(); $('alerta').hidden = true; if (navigator.vibrate) navigator.vibrate(0); };
 
+// ---- Gráficas en vivo ----
+// Paquete del reloj (13 bytes, little-endian): ax, ay, az en mg (int16); |a| máx y mín en mg,
+// giro máx en 0,1 °/s (uint16); estado: 0 vigilando, 1 confirmando, 2 prealerta, 3 alarma, 9 sin datos.
+const VENTANA_MS = 10000;
+const muestras = [];
+let pausado = false, dibujoPendiente = false;
+const NOMBRE_ESTADO = { 0: 'Vigila', 1: 'Revisa', 2: 'Prealerta', 3: 'ALARMA', 9: 'Sin datos' };
+
+function alDato(ev) {
+  const d = ev.target.value;
+  if (d.byteLength < 13) return;
+  const m = {
+    t: performance.now(),
+    x: d.getInt16(0, true) / 1000, y: d.getInt16(2, true) / 1000, z: d.getInt16(4, true) / 1000,
+    aMax: d.getUint16(6, true) / 1000, aMin: d.getUint16(8, true) / 1000,
+    g: d.getUint16(10, true) / 10, e: d.getUint8(12)
+  };
+  muestras.push(m);
+  while (muestras.length && m.t - muestras[0].t > VENTANA_MS + 1000) muestras.shift();
+  if (pausado) return;
+  const pico = Math.max(...muestras.filter(s => s.e !== 9).map(s => s.aMax), 0);
+  $('vA').textContent = m.e === 9 ? '—' : m.aMax.toFixed(2) + ' g';
+  $('vPico').textContent = pico.toFixed(2) + ' g';
+  $('vGiro').textContent = m.e === 9 ? '—' : Math.round(m.g) + ' °/s';
+  $('vEstado').textContent = NOMBRE_ESTADO[m.e] ?? m.e;
+  if (!dibujoPendiente) { dibujoPendiente = true; requestAnimationFrame(dibujar); }
+}
+
+function color(nombre) { return getComputedStyle(document.documentElement).getPropertyValue(nombre).trim(); }
+
+function prepararLienzo(c) {
+  const r = window.devicePixelRatio || 1, w = c.clientWidth, h = Number(c.dataset.h);
+  if (c.width !== Math.round(w * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
+  const ctx = c.getContext('2d'); ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+
+// Dibuja una gráfica: series = [{campo, color, ancho}], límites = [{valor, color}].
+function grafica(id, yMin, yMax, series, limites, pasoY) {
+  const { ctx, w, h } = prepararLienzo($(id));
+  const izq = 34, arr = 6, abj = 6, ancho = w - izq - 4, alto = h - arr - abj;
+  const ahora = muestras.length ? muestras[muestras.length - 1].t : 0;
+  const X = t => izq + ancho * (1 - (ahora - t) / VENTANA_MS);
+  const Y = v => arr + alto * (1 - (Math.min(Math.max(v, yMin), yMax) - yMin) / (yMax - yMin));
+  ctx.font = '10px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  ctx.strokeStyle = color('--grid'); ctx.fillStyle = color('--muted'); ctx.lineWidth = 1;
+  for (let v = yMin; v <= yMax + 1e-9; v += pasoY) {
+    ctx.beginPath(); ctx.moveTo(izq, Y(v)); ctx.lineTo(w - 4, Y(v)); ctx.stroke();
+    ctx.fillText(Number.isInteger(v) ? v : v.toFixed(1), izq - 4, Y(v));
+  }
+  // Zonas sin datos del sensor
+  ctx.fillStyle = color('--alarm'); ctx.globalAlpha = .18;
+  for (let i = 1; i < muestras.length; i++) if (muestras[i].e === 9) ctx.fillRect(X(muestras[i - 1].t), arr, X(muestras[i].t) - X(muestras[i - 1].t) + 1, alto);
+  ctx.globalAlpha = 1;
+  ctx.setLineDash([5, 4]); ctx.strokeStyle = color('--warn');
+  for (const l of limites) { ctx.beginPath(); ctx.moveTo(izq, Y(l)); ctx.lineTo(w - 4, Y(l)); ctx.stroke(); }
+  ctx.setLineDash([]);
+  for (const s of series) {
+    ctx.strokeStyle = color(s.color); ctx.lineWidth = s.ancho || 1.5; ctx.beginPath();
+    let dentro = false;
+    for (const m of muestras) {
+      if (ahora - m.t > VENTANA_MS || m.e === 9) { dentro = false; continue; }
+      const px = X(m.t), py = Y(m[s.campo]);
+      if (dentro) ctx.lineTo(px, py); else { ctx.moveTo(px, py); dentro = true; }
+    }
+    ctx.stroke();
+  }
+}
+
+function dibujar() {
+  dibujoPendiente = false;
+  grafica('cA', 0, 4, [{ campo: 'aMin', color: '--accent', ancho: 1 }, { campo: 'aMax', color: '--accent', ancho: 2 }], [0.55, 2.5], 1);
+  grafica('cXYZ', -2, 2, [{ campo: 'x', color: '--x' }, { campo: 'y', color: '--y' }, { campo: 'z', color: '--z' }], [], 1);
+  grafica('cG', 0, 500, [{ campo: 'g', color: '--g' }], [120], 100);
+}
+
+$('btnPausa').onclick = () => {
+  pausado = !pausado;
+  $('btnPausa').textContent = pausado ? 'Reanudar' : 'Pausar';
+  if (!pausado) dibujar();
+};
+window.addEventListener('resize', () => { if (muestras.length) dibujar(); });
+
 // ---- Bluetooth ----
 async function conectarGatt() {
   estado('busy', 'Conectando…', dispositivo.name || 'Reloj-Caidas');
@@ -186,6 +307,12 @@ async function conectarGatt() {
   caracteristica = await servicio.getCharacteristic(EVENTO);
   caracteristica.addEventListener('characteristicvaluechanged', alEvento);
   await caracteristica.startNotifications();
+  try {
+    const datos = await servicio.getCharacteristic(DATOS);
+    datos.addEventListener('characteristicvaluechanged', alDato);
+    await datos.startNotifications();
+    $('sinDatos').hidden = true;
+  } catch (e) { $('sinDatos').hidden = false; }
   estado('ok', 'Conectado y vigilando', 'Los avisos del reloj aparecerán aquí.');
   registrar('Conectado al reloj');
   $('btnDesconectar').disabled = false;
