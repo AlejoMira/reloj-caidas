@@ -114,11 +114,11 @@
       <div><span>Reloj</span><b id="vEstado">–</b></div>
     </div>
     <canvas id="cA" data-h="180" style="height:180px" aria-label="Magnitud de la aceleración en g"></canvas>
-    <p class="leyenda"><i class="l-a"></i>|a| (g) <i class="l-lim"></i>umbrales: caída libre 0,55 g · impacto 2,5 g <i class="l-cero"></i>sensor sin datos</p>
+    <p class="leyenda"><i class="l-a"></i>|a| (g) <i class="l-lim"></i>umbrales: caída libre 0,45 g · impacto 3 g <i class="l-cero"></i>sensor sin datos</p>
     <canvas id="cXYZ" data-h="140" style="height:140px" aria-label="Ejes X, Y y Z en g"></canvas>
     <p class="leyenda"><i class="l-x"></i>X <i class="l-y"></i>Y <i class="l-z"></i>Z (g)</p>
     <canvas id="cG" data-h="110" style="height:110px" aria-label="Velocidad de giro en grados por segundo"></canvas>
-    <p class="leyenda"><i class="l-g"></i>giro (°/s) · umbral de impacto 120 °/s</p>
+    <p class="leyenda"><i class="l-g"></i>giro (°/s) · umbral de impacto 200 °/s</p>
     <p class="nota" id="sinDatos" hidden>El reloj no envía datos del sensor. Carga la versión nueva del programa en la placa.</p>
   </section>
 
@@ -287,9 +287,9 @@ function grafica(id, yMin, yMax, series, limites, pasoY) {
 
 function dibujar() {
   dibujoPendiente = false;
-  grafica('cA', 0, 4, [{ campo: 'aMin', color: '--accent', ancho: 1 }, { campo: 'aMax', color: '--accent', ancho: 2 }], [0.55, 2.5], 1);
+  grafica('cA', 0, 5, [{ campo: 'aMin', color: '--accent', ancho: 1 }, { campo: 'aMax', color: '--accent', ancho: 2 }], [0.45, 3.0], 1);
   grafica('cXYZ', -2, 2, [{ campo: 'x', color: '--x' }, { campo: 'y', color: '--y' }, { campo: 'z', color: '--z' }], [], 1);
-  grafica('cG', 0, 500, [{ campo: 'g', color: '--g' }], [120], 100);
+  grafica('cG', 0, 500, [{ campo: 'g', color: '--g' }], [200], 100);
 }
 
 $('btnPausa').onclick = () => {
