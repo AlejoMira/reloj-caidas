@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16324a">
+<title>Reloj de caídas</title>
+<style>
+  /* Layout: una sola columna tipo app; estado grande arriba, botón, registro abajo. */
+  :root {
+    --bg: #eef3f7; --card: #ffffff; --fg: #16232e; --muted: #5b6b78;
+    --accent: #1f5f8b; --ok: #1d7a4c; --warn: #b26a00; --alarm: #c0262d; --line: #d5dee6;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1820; --card: #17232e; --fg: #e6edf3; --muted: #93a4b2;
+            --accent: #5fa8dc; --ok: #4cc28a; --warn: #f0a63a; --alarm: #ff5a5f; --line: #26384a; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body { background: var(--bg); color: var(--fg); font: 16px/1.45 var(--font);
+         padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+                  max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  main { max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font-size: 1.35rem; margin: 4px 0 0; }
+  .sub { color: var(--muted); margin: 0; font-size: .92rem; }
+  .estado { background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+            padding: 20px; display: flex; gap: 14px; align-items: center; }
+  .punto { width: 16px; height: 16px; border-radius: 50%; background: var(--muted); flex: none; }
+  .estado[data-s="ok"] .punto { background: var(--ok); box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok) 20%, transparent); }
+  .estado[data-s="busy"] .punto { background: var(--warn); }
+  .estado[data-s="off"] .punto { background: var(--alarm); }
+  .estado b { display: block; font-size: 1.1rem; }
+  .estado span { color: var(--muted); font-size: .9rem; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 12px; padding: 16px;
+           background: var(--accent); color: #fff; cursor: pointer; width: 100%; }
+  button.sec { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  button:focus-visible { outline: 3px solid var(--warn); outline-offset: 2px; }
+  button[disabled] { opacity: .5; }
+  .fila { display: flex; gap: 10px; }
+  .alerta { border-radius: 14px; padding: 22px; color: #fff; text-align: center; }
+  .alerta.caida { background: var(--alarm); animation: pulso 1s infinite; }
+  .alerta.prueba { background: var(--accent); }
+  .alerta h2 { margin: 0 0 6px; font-size: 1.5rem; }
+  .alerta p { margin: 0 0 14px; }
+  .alerta button { background: #fff; color: #16232e; }
+  @keyframes pulso { 50% { filter: brightness(1.2); } }
+  @media (prefers-reduced-motion: reduce) { .alerta.caida { animation: none; } }
+  h3 { font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 8px 0 0; }
+  ol { list-style: none; padding: 0; margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+  li { padding: 10px 14px; border-top: 1px solid var(--line); display: flex; gap: 10px; font-size: .92rem; }
+  li:first-child { border-top: 0; }
+  li time { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  .aviso { background: color-mix(in srgb, var(--warn) 15%, var(--card)); border: 1px solid var(--warn);
+           border-radius: 12px; padding: 12px 14px; font-size: .92rem; }
+  .nota { color: var(--muted); font-size: .85rem; margin: 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Reloj de caídas</h1>
+    <p class="sub">Recibe por Bluetooth los avisos del reloj «Reloj-Caidas».</p>
+  </header>
+
+  <div id="sinBle" class="aviso" hidden>
+    Este navegador no permite Bluetooth. Abre esta página en <b>Chrome para Android</b>
+    y comprueba que el Bluetooth y la ubicación del celular estén activados.
+  </div>
+
+  <section id="alerta" class="alerta" hidden aria-live="assertive">
+    <h2 id="alertaTitulo">Posible caída detectada</h2>
+    <p id="alertaHora"></p>
+    <button id="btnAtendido" type="button">Atendido</button>
+  </section>
+
+  <section class="estado" id="estado" data-s="idle" aria-live="polite">
+    <div class="punto"></div>
+    <div><b id="estadoTxt">Sin conectar</b><span id="estadoDet">Toca «Conectar al reloj» para empezar.</span></div>
+  </section>
+
+  <button id="btnConectar" type="button">Conectar al reloj</button>
+  <div class="fila">
+    <button id="btnSonido" class="sec" type="button">Probar sonido</button>
+    <button id="btnDesconectar" class="sec" type="button" disabled>Desconectar</button>
+  </div>
+
+  <p class="nota">Deja esta página abierta y la pantalla encendida mientras vigilas. Si se pierde la
+  conexión, la página reintenta sola cada 5 segundos.</p>
+
+  <h3>Registro</h3>
+  <ol id="registro"><li><time>--:--</time><span>Aún no hay eventos.</span></li></ol>
+</main>
+
+<script>
+const SERVICIO = 'ca1da100-cbab-44c7-9154-0417c31192af';
+const EVENTO   = 'ca1da101-cbab-44c7-9154-0417c31192af';
+const $ = id => document.getElementById(id);
+
+let dispositivo = null, caracteristica = null, manual = false, reintento = null;
+let audio = null, sirena = null, wakeLock = null, swReg = null;
+
+function hora() { return new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
+
+function registrar(texto) {
+  const ol = $('registro');
+  if (ol.dataset.vacio !== 'no') { ol.innerHTML = ''; ol.dataset.vacio = 'no'; }
+  const li = document.createElement('li');
+  li.innerHTML = '<time></time><span></span>';
+  li.firstChild.textContent = hora();
+  li.lastChild.textContent = texto;
+  ol.prepend(li);
+  while (ol.children.length > 30) ol.lastChild.remove();
+}
+
+function estado(s, txt, det) {
+  $('estado').dataset.s = s; $('estadoTxt').textContent = txt; $('estadoDet').textContent = det;
+}
+
+// ---- Sonido ----
+function tono(frec, ms) {
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = 'square'; o.frequency.value = frec; g.gain.value = 0.25;
+  o.connect(g).connect(audio.destination);
+  o.start(); o.stop(audio.currentTime + ms / 1000);
+}
+function prepararAudio() {
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
+}
+function iniciarSirena() {
+  pararSirena();
+  let alto = false;
+  sirena = setInterval(() => { tono(alto ? 1400 : 900, 280); alto = !alto; }, 320);
+}
+function pararSirena() { if (sirena) clearInterval(sirena); sirena = null; }
+
+// ---- Notificación del sistema ----
+async function prepararNotificaciones() {
+  if (!('Notification' in window)) return;
+  try {
+    if (Notification.permission === 'default') await Notification.requestPermission();
+    if ('serviceWorker' in navigator && !swReg) swReg = await navigator.serviceWorker.register('sw.js');
+  } catch (e) {}
+}
+async function notificar(titulo, cuerpo) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const opciones = { body: cuerpo, tag: 'reloj-caidas', renotify: true, requireInteraction: true, vibrate: [400, 200, 400, 200, 800] };
+  try {
+    const reg = swReg || (navigator.serviceWorker && await navigator.serviceWorker.ready);
+    if (reg) await reg.showNotification(titulo, opciones); else new Notification(titulo, opciones);
+  } catch (e) {}
+}
+
+// ---- Mantener pantalla encendida ----
+async function pedirWakeLock() {
+  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => wakeLock = null); } } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && caracteristica) pedirWakeLock(); });
+
+// ---- Eventos del reloj ----
+function alEvento(ev) {
+  const v = ev.target.value.getUint8(0);
+  if (v === 1) mostrarAlerta(true);
+  else if (v === 2) mostrarAlerta(false);
+  else registrar('Valor desconocido recibido: ' + v);
+}
+function mostrarAlerta(caida) {
+  const titulo = caida ? 'Posible caída detectada' : 'Prueba del reloj';
+  $('alerta').className = 'alerta ' + (caida ? 'caida' : 'prueba');
+  $('alertaTitulo').textContent = titulo;
+  $('alertaHora').textContent = 'Recibido a las ' + hora();
+  $('alerta').hidden = false;
+  registrar(titulo);
+  notificar('Reloj de caídas', titulo);
+  if (navigator.vibrate) navigator.vibrate(caida ? [600, 200, 600, 200, 600, 200, 1200] : [300]);
+  if (caida) iniciarSirena(); else { tono(1200, 200); setTimeout(() => tono(1600, 200), 250); }
+}
+$('btnAtendido').onclick = () => { pararSirena(); $('alerta').hidden = true; if (navigator.vibrate) navigator.vibrate(0); };
+
+// ---- Bluetooth ----
+async function conectarGatt() {
+  estado('busy', 'Conectando…', dispositivo.name || 'Reloj-Caidas');
+  const servidor = await dispositivo.gatt.connect();
+  const servicio = await servidor.getPrimaryService(SERVICIO);
+  caracteristica = await servicio.getCharacteristic(EVENTO);
+  caracteristica.addEventListener('characteristicvaluechanged', alEvento);
+  await caracteristica.startNotifications();
+  estado('ok', 'Conectado y vigilando', 'Los avisos del reloj aparecerán aquí.');
+  registrar('Conectado al reloj');
+  $('btnDesconectar').disabled = false;
+  pedirWakeLock();
+}
+
+function alDesconectar() {
+  caracteristica = null;
+  if (manual) return;
+  estado('off', 'Conexión perdida', 'Reintentando en 5 s…');
+  registrar('Conexión perdida');
+  notificar('Reloj de caídas', 'Se perdió la conexión con el reloj');
+  programarReintento();
+}
+function programarReintento() {
+  clearTimeout(reintento);
+  reintento = setTimeout(async () => {
+    if (manual || !dispositivo) return;
+    try { await conectarGatt(); }
+    catch (e) { estado('off', 'Sin conexión', 'Reintentando en 5 s… (' + e.message + ')'); programarReintento(); }
+  }, 5000);
+}
+
+$('btnConectar').onclick = async () => {
+  prepararAudio();
+  await prepararNotificaciones();
+  manual = false;
+  try {
+    dispositivo = await navigator.bluetooth.requestDevice({
+      filters: [{ name: 'Reloj-Caidas' }, { services: [SERVICIO] }],
+      optionalServices: [SERVICIO]
+    });
+    dispositivo.removeEventListener('gattserverdisconnected', alDesconectar);
+    dispositivo.addEventListener('gattserverdisconnected', alDesconectar);
+    await conectarGatt();
+  } catch (e) {
+    if (e.name === 'NotFoundError') estado('idle', 'Sin conectar', 'No elegiste ningún dispositivo. ¿El reloj está encendido?');
+    else { estado('off', 'No se pudo conectar', e.message); if (dispositivo) programarReintento(); }
+  }
+};
+
+$('btnDesconectar').onclick = () => {
+  manual = true; clearTimeout(reintento);
+  if (dispositivo && dispositivo.gatt.connected) dispositivo.gatt.disconnect();
+  estado('idle', 'Desconectado', 'Toca «Conectar al reloj» para volver a vigilar.');
+  registrar('Desconectado a mano');
+  $('btnDesconectar').disabled = true;
+  if (wakeLock) wakeLock.release();
+};
+
+$('btnSonido').onclick = () => { prepararAudio(); tono(900, 250); setTimeout(() => tono(1400, 250), 300); if (navigator.vibrate) navigator.vibrate(300); };
+
+if (!navigator.bluetooth) { $('sinBle').hidden = false; $('btnConectar').disabled = true; }
+</script>
+</body>
+</html>
